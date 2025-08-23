@@ -27,6 +27,10 @@ import {
   getSkipVerify,
   getVm,
   setSavedReport,
+  getMarketStatusMode,
+  getSavedReportMarketStatus,
+  getPriceDelta,
+  getSavedReportBenchmarkPrice,
 } from 'server/store';
 import { zeroAddress } from 'viem';
 import { StreamReport } from 'server/types';
@@ -78,6 +82,15 @@ export async function dataUpdater({ report }: { report: StreamReport }) {
       return;
     }
 
+    // Validate monitoring configuration consistency
+    await validateMonitoringConfiguration();
+
+    // Check if we should process this report based on monitoring mode
+    if (!shouldProcessReport(report)) {
+      logger.info(`⏭️ Skipping report - no trigger conditions met`, { feedId });
+      return;
+    }
+
     const vm = await getVm();
     if (vm === 'svm') {
       const cluster = await getCluster();
@@ -119,10 +132,8 @@ export async function dataUpdater({ report }: { report: StreamReport }) {
         ? report
         : await solanaVerifyReport(report);
       if (!reportPayload) {
-        if (!reportPayload) {
-          logger.warn(`🛑 Verified report is missing | Aborting`);
-          return;
-        }
+        logger.warn(`🛑 Verified report is missing | Aborting`);
+        return;
       }
 
       const transaction = await executeSolanaProgram({
@@ -148,10 +159,10 @@ export async function dataUpdater({ report }: { report: StreamReport }) {
             transaction,
           });
           await setSavedReport(report);
+          
+          // Log success consistently
           logger.info(
-            `💾 Price stored | ${await getFeedName(report.feedId)}: ${formatUSD(
-              getReportPrice(report)
-            )}$`,
+            `💾 Report processed successfully | ${await getFeedName(report.feedId)}`,
             { report }
           );
           return;
@@ -181,10 +192,8 @@ export async function dataUpdater({ report }: { report: StreamReport }) {
 
     const reportPayload = skipVerify ? report : await evmVerifyReport(report);
     if (!reportPayload) {
-      if (!reportPayload) {
-        logger.warn(`🛑 Verified report is missing | Aborting`);
-        return;
-      }
+      logger.warn(`🛑 Verified report is missing | Aborting`);
+      return;
     }
 
     const transaction = await executeEVMContract({
@@ -194,16 +203,14 @@ export async function dataUpdater({ report }: { report: StreamReport }) {
       functionArgs: await getFunctionArgs(feedId, chainId),
     });
     if (transaction?.status) {
-      logger.info(`ℹ️ Transaction status: ${transaction?.status}`, {
-        transaction,
-      });
+      logger.info(`ℹ️ Transaction status: ${transaction?.status}`, { transaction });
     }
     if (transaction?.status === 'success') {
       await setSavedReport(report);
+      
+      // Log success consistently
       logger.info(
-        `💾 Price stored | ${await getFeedName(report.feedId)}: ${formatUSD(
-          getReportPrice(report)
-        )}$`,
+        `💾 Report processed successfully | ${await getFeedName(report.feedId)}`,
         { report }
       );
     }
@@ -211,4 +218,98 @@ export async function dataUpdater({ report }: { report: StreamReport }) {
     logger.error(printError(error), error);
     console.error(error);
   }
+}
+
+/**
+ * Validate configuration consistency between monitoring modes
+ */
+async function validateMonitoringConfiguration(): Promise<void> {
+  const marketStatusMode = await getMarketStatusMode();
+  const priceDelta = await getPriceDelta();
+  
+  if (marketStatusMode && JSON.parse(marketStatusMode).enabled) {
+    // Market status mode is enabled
+    if (priceDelta && Number(priceDelta) > 0) {
+      logger.warn(
+        `⚠️ Configuration inconsistency detected: Market status mode is enabled but priceDeltaPercentage is ${priceDelta}%. ` +
+        `The bot will use market status monitoring and ignore price delta. ` +
+        `Consider setting priceDeltaPercentage to 0 or removing it to avoid confusion.`
+      );
+    }
+  } else {
+    // Market status mode is disabled or not configured
+    if (!priceDelta || Number(priceDelta) === 0) {
+      logger.warn(
+        `⚠️ Configuration inconsistency detected: Market status mode is disabled but priceDeltaPercentage is ${priceDelta || 'not set'}. ` +
+        `The bot will process ALL reports without filtering. ` +
+        `Consider setting priceDeltaPercentage > 0 for efficient monitoring or enabling market status mode.`
+      );
+    }
+  }
+}
+
+/**
+ * Determine if a report should be processed based on monitoring mode
+ */
+async function shouldProcessReport(report: StreamReport): Promise<boolean> {
+  const marketStatusMode = await getMarketStatusMode();
+  
+  if (marketStatusMode && JSON.parse(marketStatusMode).enabled) {
+    // Market status mode enabled - use market status logic
+    return shouldProcessMarketStatus(report);
+  }
+  
+  // Default: always use price delta mode (existing behavior)
+  return shouldProcessPriceDelta(report);
+}
+
+/**
+ * Check if report should be processed based on market status
+ */
+async function shouldProcessMarketStatus(report: StreamReport): Promise<boolean> {
+  const marketStatusMode = await getMarketStatusMode();
+  if (!marketStatusMode) return false;
+  
+  const config = JSON.parse(marketStatusMode);
+  
+  if ('marketStatus' in report && report.marketStatus !== undefined) {
+    const currentStatus = Number(report.marketStatus);
+    const lastStatusNum = await getSavedReportMarketStatus(report.feedId);
+    
+    // Check if status changed (or if this is the first time)
+    if (lastStatusNum === null || currentStatus !== lastStatusNum) {
+      // Check specific status triggers
+      if (config.triggerOnMarketOpen && currentStatus === 2) {
+        return true;
+      }
+      
+      if (config.triggerOnMarketClose && currentStatus === 1) {
+        return true;
+      }
+    }
+  }
+  
+  return false;
+}
+
+/**
+ * Check if report should be processed based on price delta
+ */
+async function shouldProcessPriceDelta(report: StreamReport): Promise<boolean> {
+  // Get price delta from config
+  const priceDelta = await getPriceDelta();
+  if (!priceDelta) return true;
+  
+  const delta = Number(priceDelta);
+  if (delta <= 0) return true;
+  
+  // Get last saved price
+  const lastPrice = await getSavedReportBenchmarkPrice(report.feedId);
+  if (!lastPrice) return true; // First report, always process
+  
+  const currentPrice = getReportPrice(report);
+  if (currentPrice === 0n) return false;
+  
+  const priceChange = Math.abs(Number(currentPrice - lastPrice) / Number(lastPrice));
+  return priceChange >= delta;
 }

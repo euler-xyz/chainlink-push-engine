@@ -11,7 +11,7 @@ import * as snappy from 'snappy';
 import { logger } from './logger';
 import { getCluster, setCluster } from '../store';
 import { getAllSolanaChains } from '../config/chains';
-import { ReportV3, ReportV4, StreamReport } from '../types';
+import { StreamReport, ReportV3, ReportV4, ReportV8 } from '../types';
 import idl from '../config/idl.json';
 import { Verifier } from '../config/idlType';
 import { decodeAbiParameters, Hex } from 'viem';
@@ -150,7 +150,7 @@ export async function verifyReport(report: StreamReport) {
     );
 
     const reportVersion = parseInt(reportData.slice(0, 6), 16);
-    if (reportVersion !== 3 && reportVersion !== 4) {
+    if (reportVersion !== 3 && reportVersion !== 4 && reportVersion !== 8) {
       logger.warn('⚠️ Invalid report version', { report });
       return;
     }
@@ -221,6 +221,50 @@ export async function verifyReport(report: StreamReport) {
     for (const log of txDetails.meta.logMessages) {
       if (log.includes('Program return') || log.includes('Program consumed')) {
         const verifiedReportData = log.split(' ')[3];
+        if (verifiedReportData && reportVersion === 8) {
+          const [
+            feedId,
+            validFromTimestamp,
+            observationsTimestamp,
+            nativeFee,
+            linkFee,
+            expiresAt,
+            lastUpdateTimestamp,
+            midPrice,
+            marketStatus,
+          ] = decodeAbiParameters(
+            [
+              { type: 'bytes32', name: 'feedId' },
+              { type: 'uint32', name: 'validFromTimestamp' },
+              { type: 'uint32', name: 'observationsTimestamp' },
+              { type: 'uint192', name: 'nativeFee' },
+              { type: 'uint32', name: 'expiresAt' },
+              { type: 'uint64', name: 'lastUpdateTimestamp' },
+              { type: 'int192', name: 'midPrice' },
+              { type: 'uint32', name: 'marketStatus' },
+            ],
+            `0x${base64ToHex(verifiedReportData)}`
+          );
+          
+          const verifiedReport: ReportV8 = {
+            reportVersion,
+            verifiedReport: `0x${base64ToHex(verifiedReportData)}` as Hex,
+            feedId,
+            validFromTimestamp,
+            observationsTimestamp,
+            nativeFee,
+            linkFee,
+            expiresAt,
+            lastUpdateTimestamp,
+            midPrice,
+            marketStatus,
+            rawReport: report.rawReport,
+            parameterPayload: undefined,
+          };
+          
+          return verifiedReport;
+        }
+        
         if (verifiedReportData && reportVersion === 3) {
           const [
             feedId,

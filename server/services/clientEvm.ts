@@ -22,7 +22,7 @@ import {
   readContract,
   getBalance,
 } from 'viem/actions';
-import { ReportV3, ReportV4, StreamReport } from '../types';
+import { StreamReport, ReportV3, ReportV4, ReportV8 } from '../types';
 import { feeManagerAbi, verifierProxyAbi } from '../config/abi';
 import { logger } from './logger';
 import {
@@ -162,6 +162,8 @@ async function getContractAddresses() {
       logger.warn('⚠️ No verifier address provided');
       return;
     }
+    
+    logger.info(`🔍 Using verifier address: ${verifierProxyAddress} for chain ${chainId}`);
 
     const feeManagerAddress = await readContract(publicClient, {
       address: verifierProxyAddress,
@@ -170,9 +172,9 @@ async function getContractAddresses() {
     });
 
     if (!isAddressValid(feeManagerAddress)) {
-      logger.warn(
-        '⚠️ Invalid fee manager address or fee manager is not installed on current network',
-        { chainId, feeManagerAddress }
+      logger.info(
+        'ℹ️ Fee manager not configured - using verification without fees',
+        { chainId, verifierProxyAddress, feeManagerAddress }
       );
       return {
         verifierProxyAddress,
@@ -236,7 +238,7 @@ export async function verifyReport(report: StreamReport) {
     );
 
     const reportVersion = parseInt(reportData.slice(0, 6), 16);
-    if (reportVersion !== 3 && reportVersion !== 4) {
+    if (reportVersion !== 3 && reportVersion !== 4 && reportVersion !== 8) {
       logger.warn('⚠️ Invalid report version', { report });
       return;
     }
@@ -267,10 +269,13 @@ export async function verifyReport(report: StreamReport) {
     }
 
     // Generate parameter payload for verifyAndUpdateReport calls
-    const feeTokenAddressEncoded = encodeAbiParameters(
-      [{ type: 'address', name: 'parameterPayload' }],
-      [feeTokenAddress]
-    );
+    // If no fee manager is configured, use empty parameter payload
+    const feeTokenAddressEncoded = feeManagerAddress !== zeroAddress && feeTokenAddress !== zeroAddress
+      ? encodeAbiParameters(
+          [{ type: 'address', name: 'parameterPayload' }],
+          [feeTokenAddress]
+        )
+      : '0x'; // Empty parameter payload when no fee manager
 
     const gasCap = await getGasCap();
 
@@ -380,6 +385,52 @@ export async function verifyReport(report: StreamReport) {
         transactionReceipt: verifyReportReceipt,
       });
       return;
+    }
+
+    if (reportVersion === 8) {
+      const [
+        feedId,
+        validFromTimestamp,
+        observationsTimestamp,
+        nativeFee,
+        linkFee,
+        expiresAt,
+        lastUpdateTimestamp,
+        midPrice,
+        marketStatus,
+      ] = decodeAbiParameters(
+        [
+          { type: 'bytes32', name: 'feedId' },
+          { type: 'uint32', name: 'validFromTimestamp' },
+          { type: 'uint32', name: 'observationsTimestamp' },
+          { type: 'uint192', name: 'nativeFee' },
+          { type: 'uint192', name: 'linkFee' },
+          { type: 'uint32', name: 'expiresAt' },
+          { type: 'uint64', name: 'lastUpdateTimestamp' },
+          { type: 'int192', name: 'midPrice' },
+          { type: 'uint32', name: 'marketStatus' },
+        ],
+        verifiedReportData
+      );
+
+      const verifiedReport: ReportV8 = {
+        reportVersion,
+        verifiedReport: verifiedReportData as Hex,
+        feedId,
+        validFromTimestamp,
+        observationsTimestamp,
+        nativeFee,
+        linkFee,
+        expiresAt,
+        lastUpdateTimestamp,
+        midPrice,
+        marketStatus,
+        rawReport: report.rawReport,
+        parameterPayload: feeTokenAddressEncoded,
+      };
+
+      logger.info('✅ V8 Report verified', { verifiedReport });
+      return verifiedReport;
     }
 
     if (reportVersion === 3) {

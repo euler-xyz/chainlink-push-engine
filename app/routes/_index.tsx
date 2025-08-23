@@ -9,6 +9,7 @@ import {
   getInterval,
   getPriceDelta,
   getSavedReportBenchmarkPrice,
+  getMarketStatusMode,
 } from 'server/store';
 import { formatUSD } from 'server/utils';
 import { formatEther } from 'viem';
@@ -38,10 +39,10 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from '~/components/ui/tooltip';
-import { cn, detectSchemaVersion } from '~/lib/utils';
+import { cn, detectSchemaVersion, getReportPrice } from '~/lib/utils';
 
 export async function loader() {
-  const [feeds, interval, priceDelta, gasCap] = await Promise.all([
+  const [feeds, interval, priceDelta, gasCap, marketStatusMode] = await Promise.all([
     (async function () {
       const feedsIds = await getFeeds();
       return await Promise.all(
@@ -57,16 +58,21 @@ export async function loader() {
     getInterval(),
     getPriceDelta(),
     getGasCap(),
+    getMarketStatusMode(),
   ]);
-  return { feeds, interval, priceDelta, gasCap };
+  return { feeds, interval, priceDelta, gasCap, marketStatusMode };
 }
 
 export default function Index() {
-  const { feeds, interval, priceDelta, gasCap } =
+  const { feeds, interval, priceDelta, gasCap, marketStatusMode } =
     useLoaderData<typeof loader>();
 
   const revalidator = useRevalidator();
   const [nextThree, setNextThree] = useState<string[]>([]);
+
+  // Parse market status mode configuration
+  const marketStatusConfig = marketStatusMode ? JSON.parse(marketStatusMode) : null;
+  const isMarketStatusMode = marketStatusConfig?.enabled || false;
 
   useEffect(() => {
     const intervalId = setInterval(() => {
@@ -115,8 +121,9 @@ export default function Index() {
                 <TableHead>Feed ID</TableHead>
                 <TableHead>Report Schema</TableHead>
                 <TableHead>Contract</TableHead>
-                <TableHead>Saved price</TableHead>
-                <TableHead>Last reported</TableHead>
+                <TableHead>Saved Price</TableHead>
+                <TableHead>Last Reported</TableHead>
+                <TableHead>Market Status</TableHead>
                 <TableHead>Status</TableHead>
                 <TableHead>Remove</TableHead>
               </TableRow>
@@ -150,6 +157,9 @@ export default function Index() {
                   </TableCell>
                   <TableCell>
                     {formatUSD(BigInt(feed.latestReport ?? 0))}
+                  </TableCell>
+                  <TableCell>
+                    <MarketStatusIndicator feedId={feed.feedId} />
                   </TableCell>
                   <TableCell>
                     <Status status={feed.status} />
@@ -312,6 +322,54 @@ export default function Index() {
         </Card>
         <Card>
           <CardHeader>
+            <CardTitle>Market Status Monitoring</CardTitle>
+            <CardDescription>
+              Configure market status monitoring mode. When enabled, the bot will
+              process reports based on market status changes (open/close) instead
+              of price changes. This mode is exclusive with price delta monitoring.
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            <div className="space-y-4">
+              <div className="flex items-center space-x-2">
+                <div className="w-4 h-4 rounded-full bg-gray-200 flex items-center justify-center">
+                  {isMarketStatusMode ? (
+                    <div className="w-2 h-2 rounded-full bg-green-500"></div>
+                  ) : (
+                    <div className="w-2 h-2 rounded-full bg-gray-400"></div>
+                  )}
+                </div>
+                <span className="text-sm font-medium">
+                  {isMarketStatusMode ? 'Enabled' : 'Disabled'}
+                </span>
+              </div>
+              
+              {isMarketStatusMode && marketStatusConfig && (
+                <div className="text-sm text-muted-foreground space-y-1">
+                  <p>• Triggers on market open: {marketStatusConfig.triggerOnMarketOpen ? 'Yes' : 'No'}</p>
+                  <p>• Triggers on market close: {marketStatusConfig.triggerOnMarketClose ? 'Yes' : 'No'}</p>
+                </div>
+              )}
+              
+              <p className="text-xs text-muted-foreground">
+                {isMarketStatusMode 
+                  ? 'Currently monitoring market status changes. Price delta monitoring is disabled.'
+                  : 'Currently using price delta monitoring. Market status monitoring is disabled.'
+                }
+              </p>
+            </div>
+          </CardContent>
+          <CardFooter>
+            <Link
+              to="/market-status/config"
+              className={cn(buttonVariants({ variant: 'outline' }), 'w-fit')}
+            >
+              <Pencil /> Configure Market Status Mode
+            </Link>
+          </CardFooter>
+        </Card>
+        <Card>
+          <CardHeader>
             <CardTitle>Gas cap</CardTitle>
             <CardDescription>
               Set the maximum amount of gas you are willing to spend on a
@@ -342,6 +400,42 @@ export default function Index() {
         </Card>
       </div>
     </>
+  );
+}
+
+function MarketStatusIndicator({ feedId }: { feedId: string }) {
+  const schemaVersion = detectSchemaVersion(feedId);
+  
+  if (schemaVersion === 'v8') {
+    return (
+      <TooltipProvider>
+        <Tooltip>
+          <TooltipTrigger>
+            <span className="inline-flex items-center rounded-md bg-blue-100 px-2 py-1 text-xs font-medium text-blue-700 ring-1 ring-blue-600/20 ring-inset">
+              V8
+            </span>
+          </TooltipTrigger>
+          <TooltipContent>
+            <p>V8 Report Schema - Supports market status monitoring</p>
+          </TooltipContent>
+        </Tooltip>
+      </TooltipProvider>
+    );
+  }
+  
+  return (
+    <TooltipProvider>
+      <Tooltip>
+        <TooltipTrigger>
+          <span className="inline-flex items-center rounded-md bg-gray-100 px-2 py-1 text-xs font-medium text-gray-700 ring-1 ring-gray-600/20 ring-inset">
+            {schemaVersion}
+          </span>
+        </TooltipTrigger>
+        <TooltipContent>
+          <p>{schemaVersion} Report Schema - Traditional price monitoring</p>
+        </TooltipContent>
+      </Tooltip>
+    </TooltipProvider>
   );
 }
 

@@ -21,9 +21,11 @@ import {
   getSavedReportBenchmarkPrice,
   removeFeed,
   seedConfig,
+  executeStartupSync,
   setInterval,
   setLatestReport,
 } from './store.js';
+
 import { schedule } from './services/limiter.js';
 import { createDatastream } from './services/datastreams.js';
 import { getReportPrice } from '~/lib/utils.js';
@@ -280,6 +282,7 @@ const jobs: {
 app.listen(appPort, async () => {
   logger.info(`🚀 running at http://localhost:${appPort}`);
   await seedConfig(config);
+  await executeStartupSync(config);
   const feeds = await getFeeds();
   const interval = await getInterval();
   if (!interval) {
@@ -304,32 +307,63 @@ function createCronJob(feedId: string, interval: string) {
         return;
       }
       await reconnectDataStreamIfStale(report);
-      const latestBenchmarkPrice = getReportPrice(report);
-      if (!latestBenchmarkPrice) return;
-      const savedBenchmarkPrice = await getSavedReportBenchmarkPrice(feedId);
-      const diff = latestBenchmarkPrice - BigInt(savedBenchmarkPrice ?? 0);
-      const percentDiff =
-        !savedBenchmarkPrice ||
-        isNaN(Number(savedBenchmarkPrice)) ||
-        Number(savedBenchmarkPrice) === 0
-          ? 100
-          : Number(
-              ((latestBenchmarkPrice - BigInt(savedBenchmarkPrice)) *
-                1000000n) /
-                BigInt(savedBenchmarkPrice)
-            ) / 10000;
-      const priceDelta = await getPriceDelta();
-      if (Math.abs(percentDiff) < Number(priceDelta ?? 0)) return;
-      logger.info(
-        `🚨 Price deviation detected | ${await getFeedName(
-          report.feedId
-        )}: ${formatUSD(latestBenchmarkPrice)}$ | ${
-          isPositive(diff) ? '📈' : '📉'
-        } ${isPositive(diff) ? '+' : ''}${percentDiff}% (${formatUSD(diff)}$)`,
-        report
-      );
+      
+      // Check if this report should be processed based on monitoring mode
+      // Import the monitoring logic from store
+      const { getMarketStatusMode, getSavedReportMarketStatus } = await import('./store.js');
+      
+      const marketStatusMode = await getMarketStatusMode();
+      if (marketStatusMode && JSON.parse(marketStatusMode).enabled) {
+        // Market status mode enabled - check for market status changes
+        if ('marketStatus' in report && report.marketStatus !== undefined) {
+          const currentStatus = Number(report.marketStatus);
+          const lastStatusNum = await getSavedReportMarketStatus(report.feedId);
+          
+          // Check if status changed (or if this is the first time)
+          if (lastStatusNum === null || currentStatus !== lastStatusNum) {
+            const config = JSON.parse(marketStatusMode);
+            
+            // Check specific status triggers
+            if ((config.triggerOnMarketOpen && currentStatus === 2) ||
+                (config.triggerOnMarketClose && currentStatus === 1)) {
+              logger.info(`🔄 Market status changed to ${currentStatus} for feed ${feedId}`);
+              await schedule(() => dataUpdater({ report }));
+              return;
+            }
+          }
+        }
+        // No market status change detected, skip processing
+        logger.info(`⏭️ Report skipped - no market status change detected`);
+        return;
+      } else {
+        // Price delta mode - use existing logic
+        const latestBenchmarkPrice = getReportPrice(report);
+        if (!latestBenchmarkPrice) return;
+        const savedBenchmarkPrice = await getSavedReportBenchmarkPrice(feedId);
+        const diff = latestBenchmarkPrice - BigInt(savedBenchmarkPrice ?? 0);
+        const percentDiff =
+          !savedBenchmarkPrice ||
+          isNaN(Number(savedBenchmarkPrice)) ||
+          Number(savedBenchmarkPrice) === 0
+            ? 100
+            : Number(
+                ((latestBenchmarkPrice - BigInt(savedBenchmarkPrice)) *
+                  1000000n) /
+                  BigInt(savedBenchmarkPrice)
+              ) / 10000;
+        const priceDelta = await getPriceDelta();
+        if (Math.abs(percentDiff) < Number(priceDelta ?? 0)) return;
+        logger.info(
+          `🚨 Price deviation detected | ${await getFeedName(
+            report.feedId
+          )}: ${formatUSD(latestBenchmarkPrice)}$ | ${
+            isPositive(diff) ? '📈' : '📉'
+          } ${isPositive(diff) ? '+' : ''}${percentDiff}% (${formatUSD(diff)}$)`,
+          report
+        );
 
-      await schedule(() => dataUpdater({ report }));
+        await schedule(() => dataUpdater({ report }));
+      }
     },
     null,
     true

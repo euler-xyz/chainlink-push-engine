@@ -18,6 +18,8 @@ Push Engine is a service that bridges off-chain data streams with on-chain smart
 
 - Retrieves and verifies price data from Chainlink Data Streams.
 - Writes verified prices to on-chain smart contracts.
+- **Dual monitoring modes**: Price delta or market status monitoring.
+- **V8 report support**: Full support for latest Chainlink Data Streams schema.
 - Supports containerized deployment with Docker.
 - Configurable through environment variables and Redis-based settings.
 
@@ -117,7 +119,7 @@ Before setting up the , ensure you have the required dependencies installed.
 3. Update the `.env` file with your credential details (explained below) and optionally provide a `config.yml` file following the examples below.
 
 > [!TIP]
-> To ensure you won't miss any of the needed variables to be set - you can copy the provided `.env.example` and `config-example.yml` to `.env` and `config.yml` respectively and only fill in the details.
+> To ensure you won't miss any of the needed variables to be set - you can copy the provided `.env.example` to `.env` and optionally use `config-v8-example.yml` as a reference for your `config.yml`.
 
 4. Install dependencies:
    ```sh
@@ -153,7 +155,7 @@ To make setting environment variables easier there is a `.env.example` file in t
 > [!NOTE]
 > All other user configurations are stored locally using Redis file eliminating the need for separate configuration files. This ensures fast access and persistence across sessions without manual file handling. Only sensitive configurations, such as API keys and database credentials, are managed separately in the `.env` file. The application automatically loads and updates configurations in Redis as needed. Users do not need to manually edit or maintain configuration files, simplifying setup and deployment.
 >
-> Optional: The initial configurations can also be seeded by providing a `config.yml` file. See the `config-example.yml` and section below for more details.
+> Optional: The initial configurations can also be seeded by providing a `config.yml` file. See the `config-v8-example.yml` and section below for more details.
 
 ---
 
@@ -230,101 +232,16 @@ targetChains:
 
 ### Example YAML Configuration
 
-```yaml
-feeds:
-  - name: 'AVAX/USD'
-    feedId: '0x0003735a076086936550bd316b18e5e27fc4f280ee5b6530ce68f5aad404c796'
-  - name: 'ETH/USD'
-    feedId: '0x000359843a543ee2fe414dc14c7e7920ef10f4372990b79d6361cdc0dd1ba782'
-chainId: 43113
-gasCap: '150000'
-interval: '*/30 * * * * *'
-priceDeltaPercentage: 0.01
-chains:
-  - id: 995
-    name: '🔥 5ireChain'
-    currencyName: '5ire Token'
-    currencySymbol: '5IRE'
-    currencyDecimals: 18
-    rpc: 'https://rpc.5ire.network'
-  - id: 84532
-    name: 'Base Sepolia Custom'
-    currencyName: 'Sepolia Ether'
-    currencySymbol: 'ETH'
-    currencyDecimals: 18
-    rpc: 'https://sepolia.base.org'
-    testnet: true
-verifierAddresses:
-  - chainId: 995
-    address: '0x...'
-  - chainId: 84532
-    address: '0x...'
-targetChains:
-  - chainId: 43113
-    targetContracts:
-      - feedId: '0x0003735a076086936550bd316b18e5e27fc4f280ee5b6530ce68f5aad404c796'
-        address: '0xfa162F0A25b2C2aA32Ddaacda872B6D7b2c38E47'
-        functionName: 'set'
-        functionArgs:
-          - 'feedId'
-          - 'validFromTimestamp'
-          - 'observationsTimestamp'
-          - 'nativeFee'
-          - 'linkFee'
-          - 'expiresAt'
-          - 'price'
-          - 'bid'
-          - 'ask'
-        abi:
-          [
-            {
-              'inputs':
-                [
-                  {
-                    'internalType': 'bytes32',
-                    'name': 'feedId',
-                    'type': 'bytes32',
-                  },
-                  {
-                    'internalType': 'uint32',
-                    'name': 'validFromTimestamp',
-                    'type': 'uint32',
-                  },
-                  {
-                    'internalType': 'uint32',
-                    'name': 'observationsTimestamp',
-                    'type': 'uint32',
-                  },
-                  {
-                    'internalType': 'uint192',
-                    'name': 'nativeFee',
-                    'type': 'uint192',
-                  },
-                  {
-                    'internalType': 'uint192',
-                    'name': 'linkFee',
-                    'type': 'uint192',
-                  },
-                  {
-                    'internalType': 'uint32',
-                    'name': 'expiresAt',
-                    'type': 'uint32',
-                  },
-                  {
-                    'internalType': 'int192',
-                    'name': 'price',
-                    'type': 'int192',
-                  },
-                  { 'internalType': 'int192', 'name': 'bid', 'type': 'int192' },
-                  { 'internalType': 'int192', 'name': 'ask', 'type': 'int192' },
-                ],
-              'name': 'set',
-              'outputs': [],
-              'stateMutability': 'nonpayable',
-              'type': 'function',
-            },
-          ]
-```
+A comprehensive example configuration file is provided at `config-v8-example.yml` that shows all available options including:
+
+- **Price Delta Monitoring**: Traditional mode that triggers on price changes
+- **Market Status Monitoring**: Mode that triggers on market open/close events  
+- **V3/V4 Schema**: Individual field extraction for bid/ask spreads
+- **V8 Schema**: Raw report handling for advanced use cases
+- **EVM and SVM**: Support for both Ethereum and Solana chains
+- **Startup Sync**: Immediate data synchronization on bot startup using REST API for any report type
+
+The example file demonstrates how to configure different monitoring modes, contract interaction patterns, and startup synchronization. You can use it as a reference when creating your own `config.yml`.
 
 ### Key Configuration Parameters
 

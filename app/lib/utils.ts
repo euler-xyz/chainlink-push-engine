@@ -19,9 +19,18 @@ export function detectSchemaVersion(feedId: string) {
   return `v${parseInt(firstTwoBytesHex, 16)}`;
 }
 
-export const getReportPrice = (report?: StreamReport) =>
-  report?.version === 'v3'
-    ? report.benchmarkPrice
-    : report?.version === 'v4'
-    ? report.price
-    : BigInt(0);
+export const getReportPrice = (report?: StreamReport) => {
+  if (!report) return BigInt(0);
+  
+  // Check if it's a V8 report (has midPrice field)
+  if ('midPrice' in report && report.midPrice !== undefined) {
+    return report.midPrice;
+  }
+  
+  // Check if it's a V3/V4 report (has price field)
+  if ('price' in report && report.price !== undefined) {
+    return report.price;
+  }
+  
+  return BigInt(0);
+};
