@@ -12,7 +12,11 @@ FROM base as deps
 
 WORKDIR /push-engine
 
-ADD package.json ./
+# Install git for GitHub dependencies
+RUN apt-get update && apt-get install -y git && rm -rf /var/lib/apt/lists/*
+
+# Copy Docker-specific package.json (without macOS native dependencies)
+COPY package-docker.json ./package.json
 RUN npm install --include=dev
 
 # Setup production node_modules
@@ -21,8 +25,11 @@ FROM base as production-deps
 
 WORKDIR /push-engine
 
+# Install git for GitHub dependencies in production stage too
+RUN apt-get update && apt-get install -y git && rm -rf /var/lib/apt/lists/*
+
 COPY --from=deps /push-engine/node_modules /push-engine/node_modules
-ADD package.json ./
+COPY package-docker.json ./package.json
 RUN npm prune --omit=dev
 
 # Build the app

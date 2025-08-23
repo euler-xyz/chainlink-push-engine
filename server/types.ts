@@ -7,8 +7,9 @@ export type StreamReport = Report & {
   nativeFee: bigint;
   linkFee: bigint;
   expiresAt: bigint;
-  bid: bigint;
-  ask: bigint;
+  lastUpdateTimestamp: bigint;
+  midPrice: bigint;
+  marketStatus: bigint;
   rawReport: Hex;
   parameterPayload?: Hex;
 };
@@ -39,6 +40,22 @@ export type ReportV4 = {
   linkFee: bigint;
   expiresAt: number;
   price: bigint;
+  marketStatus: number;
+  rawReport: Hex;
+  parameterPayload?: Hex;
+};
+
+export type ReportV8 = {
+  reportVersion: number;
+  verifiedReport: Hex;
+  feedId: Hex;
+  validFromTimestamp: number;
+  observationsTimestamp: number;
+  nativeFee: bigint;
+  linkFee: bigint;
+  expiresAt: number;
+  lastUpdateTimestamp: bigint;
+  midPrice: bigint;
   marketStatus: number;
   rawReport: Hex;
   parameterPayload?: Hex;
@@ -77,6 +94,16 @@ export type Config = {
   gasCap: string;
   interval: string;
   priceDeltaPercentage: number | string;
+  // Global startup configuration
+  startup?: {
+    syncOnStartup?: boolean;        // Enable startup sync for all monitoring modes
+  };
+  // New: Market status monitoring mode
+  marketStatusMode?: {
+    enabled: boolean;
+    triggerOnMarketOpen?: boolean;   // Trigger when market opens (status 2)
+    triggerOnMarketClose?: boolean;  // Trigger when market closes (status 1)
+  };
   vm?: 'evm' | 'svm';
   svm?: {
     cluster?: string;

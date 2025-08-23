@@ -11,7 +11,6 @@ import {
   setList,
   setValue,
 } from './services/redis';
-import { getReportPrice } from '../app/lib/utils';
 import { logger } from './services/logger';
 import { CronExpressionParser } from 'cron-parser';
 import { isValidSolanaId, printError } from './utils';
@@ -31,8 +30,32 @@ const removeLatestReport = (feedId: string) => {
 };
 const getSavedReportBenchmarkPrice = async (feedId: string) =>
   await getValue(`price:${feedId}`);
-const setSavedReport = async (report: StreamReport) =>
-  await setValue(`price:${report.feedId}`, getReportPrice(report).toString());
+const setSavedReport = async (report: StreamReport) => {
+  // Convert BigInt values to strings for JSON serialization
+  const serializableReport = JSON.parse(JSON.stringify(report, (key, value) => {
+    if (typeof value === 'bigint') {
+      return value.toString();
+    }
+    return value;
+  }));
+  
+  // Store the complete report for access to all fields including market status
+  await setValue(`savedReport:${report.feedId}`, JSON.stringify(serializableReport));
+  
+  // Also store the price separately for backward compatibility
+  let price: bigint;
+  if ('midPrice' in report && report.midPrice !== undefined) {
+    // V8 report
+    price = report.midPrice;
+  } else if ('price' in report && report.price !== undefined) {
+    // V3/V4 report
+    price = report.price;
+  } else {
+    price = 0n;
+  }
+  
+  await setValue(`price:${report.feedId}`, price.toString());
+};
 const getFeeds = async () => await getSet('feeds');
 const getFeedName = async (feedId: string) => await getValue(`name:${feedId}`);
 const addFeed = async (feed: { feedId: string; name: string }) => {
@@ -419,6 +442,74 @@ const seedConfig = async (config: Config) => {
       );
     }
 
+    // Handle market status monitoring mode configuration
+    if (config.marketStatusMode) {
+      await setMarketStatusMode(JSON.stringify(config.marketStatusMode));
+      logger.info(
+        `📢 Market status monitoring mode has been set: ${config.marketStatusMode.enabled ? 'enabled' : 'disabled'}`,
+        {
+          marketStatusMode: config.marketStatusMode,
+        }
+      );
+    }
+
+          // Check if global startup sync is enabled (independent of monitoring mode)
+      if (config.startup?.syncOnStartup) {
+        logger.info('🔄 Global startup sync is enabled - executing immediately with REST API');
+        
+        // Execute startup sync immediately for each configured feed
+        let successfulSyncs = 0;
+        let skippedSyncs = 0;
+        
+        if (config.feeds && config.feeds.length > 0) {
+          for (const feed of config.feeds) {
+            try {
+              logger.info(`📊 Executing startup sync for feed ${feed.feedId} (${feed.name}) via REST API`);
+              
+              // Import and execute dataUpdater with current market data from REST API
+              const { dataUpdater } = await import('./services/client.js');
+              const { fetchCurrentFeedData, getMarketStatusDescription } = await import('./services/rest-api.js');
+              
+              // Fetch current market data from Chainlink's REST API
+              const feedData = await fetchCurrentFeedData(feed.feedId);
+              
+              if (feedData.report) {
+                // Check if report has market status (V4 or V8)
+                const marketStatus = 'marketStatus' in feedData.report ? feedData.report.marketStatus : 1;
+                logger.info(`📊 Current market status: ${getMarketStatusDescription(marketStatus)} for feed ${feed.feedId}`);
+                
+                // Store the fetched report so cron jobs can use it later
+                await setLatestReport(feedData.report as any);
+                logger.info(`💾 Stored current report for feed ${feed.feedId} - cron jobs will use this data`);
+                
+                // Execute startup sync with real current data immediately
+                await dataUpdater({ report: feedData.report as any });
+                logger.info(`✅ Startup sync completed for feed ${feed.feedId} with real data`);
+                successfulSyncs++;
+              } else {
+                logger.warn(`⚠️ No current data available for feed ${feed.feedId}: ${feedData.error}`);
+                logger.info(`⏭️ Skipping startup sync for feed ${feed.feedId} - will wait for WebSocket reports`);
+                skippedSyncs++;
+                continue; // Skip this feed and continue with the next one
+              }
+              
+            } catch (error) {
+              logger.error(`❌ Startup sync failed for feed ${feed.feedId}:`, error);
+            }
+          }
+        } else {
+          logger.warn('⚠️ No feeds configured - startup sync skipped');
+        }
+        
+        // Mark startup sync as completed
+        await setValue('startupSync', 'completed');
+        if (config.feeds && config.feeds.length > 0) {
+          logger.info(`🎯 Startup sync summary: ${successfulSyncs} feeds synced successfully, ${skippedSyncs} feeds skipped (waiting for WebSocket reports)`);
+        } else {
+          logger.info('🎯 Startup sync completed - no feeds configured');
+        }
+      }
+
     if (config.svm) {
       config.svm.chains &&
         (await Promise.all(
@@ -585,6 +676,23 @@ const seedConfig = async (config: Config) => {
   }
 };
 
+// Market status and price utility functions
+const getMarketStatusMode = async () => await getValue('marketStatusMode');
+
+const setMarketStatusMode = async (marketStatusMode: string) => await setValue('marketStatusMode', marketStatusMode);
+
+const getSavedReportMarketStatus = async (feedId: string) => {
+  const savedReport = await getValue(`savedReport:${feedId}`);
+  if (!savedReport) return null;
+  
+  try {
+    const report = JSON.parse(savedReport);
+    return report.marketStatus ? Number(report.marketStatus) : null;
+  } catch {
+    return null;
+  }
+};
+
 export {
   getFunctionName,
   setFunctionName,
@@ -642,4 +750,7 @@ export {
   setInstructionArgs,
   getInstructionPDA,
   setInstructionPDA,
+  getMarketStatusMode,
+  setMarketStatusMode,
+  getSavedReportMarketStatus,
 };
