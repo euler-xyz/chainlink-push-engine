@@ -1,0 +1,255 @@
+# Comprehensive Chainlink Data Streams Transmitter Configuration Example
+# This file shows all available configuration options and monitoring modes
+
+# =============================================================================
+# REPORT SCHEMA OVERVIEW
+# =============================================================================
+# V3/V4 Schema: Cryptocurrency streams with bid/ask spreads
+# V8 Schema: Real World Asset (RWA) streams with market status
+# V9 Schema: Net Asset Value (NAV) streams
+# V10 Schema: Backed xStock streams
+
+# ⚠️  IMPORTANT: Market status monitoring is ONLY available for V8+ schemas
+# See: https://docs.chain.link/data-streams/rwa-streams
+# 
+# For V8 reports, you'll need the appropriate verifier proxy address for your network
+# See: https://docs.chain.link/data-streams/rwa-streams?page=1&testnetPage=1
+
+feeds:
+  - name: 'AVAX/USD'
+    feedId: '0x0003735a076086936550bd316b18e5e27fc4f280ee5b6530ce68f5aad404c796'
+    # V3 Schema: Cryptocurrency stream with bid/ask spreads
+  - name: 'ETH/USD'
+    feedId: '0x000359843a543ee2fe414dc14c7e7920ef10f4372990b79d6361cdc0dd1ba782'
+    # V3 Schema: Cryptocurrency stream with bid/ask spreads
+  - name: 'WLD/USD'
+    feedId: '0x0004b9905d8337c34e00f8dbe31619428bac5c3937e73e6af75c71780f1770ce'
+    # V8 Schema: RWA stream with market status monitoring capability
+
+chainId: 43113
+gasCap: '150000'
+interval: '*/30 * * * * *'  # Check every 30 seconds
+
+# =============================================================================
+# MONITORING MODE CONFIGURATION
+# =============================================================================
+
+# Option 1: Price Delta Monitoring (Default Mode)
+# Process reports when price changes by specified percentage
+# Available for ALL report schemas (V3, V4, V8)
+priceDeltaPercentage: 0.01  # Process when price changes by 1% or more
+
+# Global startup configuration
+# This ensures the bot syncs current data on startup before starting cron jobs
+# Works for both market status monitoring and price delta monitoring
+startup:
+  syncOnStartup: true          # Enable startup sync for all monitoring modes
+
+# Option 2: Market Status Monitoring
+# Process reports only when market status changes (open/close)
+# ⚠️  IMPORTANT: Only available for V8 report schemas (RWA assets)
+# ⚠️  NOT available for V3/V4 cryptocurrency streams
+# Note: Only one monitoring mode can be active at a time
+marketStatusMode:
+  enabled: false  # Set to true to enable market status monitoring (V8 only)
+  triggerOnMarketOpen: true      # Trigger when market opens (status 2)
+  triggerOnMarketClose: true     # Trigger when market closes (status 1)
+
+# =============================================================================
+# CHAIN CONFIGURATIONS
+# =============================================================================
+
+chains:
+  - id: 995
+    name: '🔥 5ireChain'
+    currencyName: '5ire Token'
+    currencySymbol: '5IRE'
+    currencyDecimals: 18
+    rpc: 'https://rpc.5ire.network'
+  - id: 84532
+    name: 'Base Sepolia Custom'
+    currencyName: 'Sepolia Ether'
+    currencySymbol: 'ETH'
+    currencyDecimals: 18
+    rpc: 'https://sepolia.base.org'
+    testnet: true
+
+verifierAddresses:
+  - chainId: 995
+    address: '0x...'  # Replace with actual verifier contract address
+  - chainId: 84532
+    address: '0x...'  # Replace with actual verifier contract address
+  # For V8 RWA feeds, you'll also need the verifier proxy address for your network
+  # See the Chainlink documentation for the correct address per network
+
+# =============================================================================
+# TARGET CONTRACT CONFIGURATIONS
+# =============================================================================
+# Different contract patterns for different use cases:
+# 1. V3/V4 Schema: Extract individual price fields (bid/ask spreads)
+# 2. V8 Schema: Handle raw reports with market status monitoring
+# 3. Market Status: Use HookTargetMarketStatus pattern for V8 RWA feeds
+
+targetChains:
+  - chainId: 43113
+    targetContracts:
+      # Configuration 1: V3 Schema (Individual Fields)
+      - feedId: '0x0003735a076086936550bd316b18e5e27fc4f280ee5b6530ce68f5aad404c796'
+        address: '0xfa162F0A25b2C2aA32Ddaacda872B6D7b2c38E47'
+        functionName: 'set'
+        functionArgs:
+          - 'feedId'
+          - 'validFromTimestamp'
+          - 'observationsTimestamp'
+          - 'nativeFee'
+          - 'linkFee'
+          - 'expiresAt'
+          - 'price'
+          - 'bid'
+          - 'ask'
+        skipVerify: false  # Bot verifies first, then contract verifies again
+        abi:
+          [
+            {
+              'inputs':
+                [
+                  {
+                    'internalType': 'bytes32',
+                    'name': 'feedId',
+                    'type': 'bytes32',
+                  },
+                  {
+                    'internalType': 'uint32',
+                    'name': 'validFromTimestamp',
+                    'type': 'uint32',
+                  },
+                  {
+                    'internalType': 'uint32',
+                    'name': 'observationsTimestamp',
+                    'type': 'uint32',
+                  },
+                  {
+                    'internalType': 'uint192',
+                    'name': 'nativeFee',
+                    'type': 'uint192',
+                  },
+                  {
+                    'internalType': 'uint192',
+                    'name': 'linkFee',
+                    'type': 'uint192',
+                  },
+                  {
+                    'internalType': 'uint32',
+                    'name': 'expiresAt',
+                    'type': 'uint32',
+                  },
+                  {
+                    'internalType': 'int192',
+                    'name': 'price',
+                    'type': 'int192',
+                  },
+                  { 'internalType': 'int192', 'name': 'bid', 'type': 'int192' },
+                  { 'internalType': 'int192', 'name': 'ask', 'type': 'int192' },
+                ],
+              'name': 'set',
+              'outputs': [],
+              'stateMutability': 'nonpayable',
+              'type': 'function',
+            },
+          ]
+
+      # Configuration 2: V8 Schema (Raw Report)
+      - feedId: '0x0004b9905d8337c34e00f8dbe31619428bac5c3937e73e6af75c71780f1770ce'
+        address: '0xYourV8ContractAddress'
+        functionName: 'updatePriceData'
+        functionArgs:
+          - 'rawReport'           # Raw V8 report for on-chain verification
+          - 'parameterPayload'    # Parameters for verification (usually empty for V8)
+        skipVerify: true          # Skip bot verification, verify on-chain
+        abi:
+          - name: 'updatePriceData'
+            type: 'function'
+            stateMutability: 'nonpayable'
+            inputs:
+              - {
+                  'internalType': 'bytes',
+                  'name': 'verifySignedReportRequest',
+                  'type': 'bytes',
+                }
+              - {
+                  'internalType': 'bytes',
+                  'name': 'parameterPayload',
+                  'type': 'bytes',
+                }
+            outputs:
+              - {
+                  'internalType': 'bytes',
+                  'name': '',
+                  'type': 'bytes',
+                }
+
+      # Configuration 3: Market Status Monitoring (V8 Schema Only)
+      # ⚠️  This configuration only works with V8 report schemas (RWA assets)
+      # ⚠️  Do NOT use with V3/V4 cryptocurrency streams
+      # This example uses the HookTargetMarketStatus contract pattern
+      - feedId: '0x0004b9905d8337c34e00f8dbe31619428bac5c3937e73e6af75c71780f1770ce'
+        address: '0xYourHookTargetMarketStatusContractAddress'
+        functionName: 'updateMarketStatus'
+        functionArgs:
+          - 'rawReport'           # Raw V8 report for on-chain verification
+        skipVerify: false         # Bot verifies first, then contract verifies again
+        abi:
+          - name: 'update'
+            type: 'function'
+            stateMutability: 'nonpayable'
+            inputs:
+              - {
+                  'internalType': 'bytes',
+                  'name': '_rawReport',
+                  'type': 'bytes',
+                }
+            outputs: []
+
+# =============================================================================
+# VIRTUAL MACHINE CONFIGURATIONS
+# =============================================================================
+
+vm: 'evm'  # Options: 'evm' or 'svm'
+
+# Solana configuration (when vm: 'svm')
+svm:
+  cluster: 'devnet'  # Options: 'devnet', 'testnet', 'mainnet-beta'
+  chains:
+    - cluster: 'devnet'
+      name: 'Solana Devnet'
+      rpcUrl: 'https://api.devnet.solana.com'
+
+# =============================================================================
+# DEPENDENCY NOTES
+# =============================================================================
+# This project uses a custom fork of @hackbg/chainlink-datastreams-consumer with V8 support
+# The dependency is configured in package.json as:
+# "@hackbg/chainlink-datastreams-consumer": "github:euler-xyz/chainlink-datastreams-consumer#main"
+# 
+# This fork adds support for V8 report schemas (RWA assets) which is not available in the original package
+# See: https://github.com/euler-xyz/chainlink-datastreams-consumer
+
+# =============================================================================
+# USAGE NOTES
+# =============================================================================
+
+# IMPORTANT: Choose ONE monitoring mode:
+# 1. Price Delta Monitoring: Set priceDeltaPercentage (default)
+#    - Available for ALL schemas: V3, V4, V8
+#    - Works with cryptocurrency and RWA streams
+# 2. Market Status Monitoring: Set marketStatusMode.enabled = true
+#    - ⚠️  ONLY available for V8 report schemas (RWA assets)
+#    - ⚠️  NOT available for V3/V4 cryptocurrency streams
+#    - See: https://docs.chain.link/data-streams/rwa-streams
+
+# For V3/V4 Schema: Use individual field names in functionArgs
+# For V8 Schema: Use 'rawReport' and 'parameterPayload' in functionArgs
+
+# The bot will automatically detect the report schema and process accordingly
+# V8 reports include market status and median pricing (RWA assets)
+# V3/V4 reports include bid/ask spreads (cryptocurrency) 
