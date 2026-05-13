@@ -17,6 +17,7 @@ RUN apt-get update && apt-get install -y git && rm -rf /var/lib/apt/lists/*
 
 # Copy Docker-specific package.json (without macOS native dependencies)
 COPY package-docker.json ./package.json
+COPY .npmrc ./
 RUN npm install --include=dev
 
 # Setup production node_modules
@@ -30,6 +31,7 @@ RUN apt-get update && apt-get install -y git && rm -rf /var/lib/apt/lists/*
 
 COPY --from=deps /push-engine/node_modules /push-engine/node_modules
 COPY package-docker.json ./package.json
+COPY .npmrc ./
 RUN npm prune --omit=dev
 
 # Build the app
